@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clauseApplies, createInitialState, domainReducer, exportWorkspace, getApprovalGate,
-  getCaseStatus, getDecisionStatus, getImpactedDecisionIds, getImpacts, importWorkspace,
+  getCaseStatus, getDecisionStatus, getImpactedDecisionIds, getImpacts, importWorkspace, restoreWorkspace,
   scenarioById, scenarios,
 } from "../src/domain";
 import type { CaseId, DomainAction, WorkspaceState } from "../src/domain";
@@ -130,6 +130,32 @@ describe("local persistence and portable JSON", () => {
     const ready = reviewedState();
     const approved = reduce(ready, { type: "approve", caseId: "inspection", at });
     expect(importWorkspace(exportWorkspace(approved))).toEqual(approved);
+  });
+
+  it("accepts a leading UTF-8 byte order mark in an exported workspace", () => {
+    const initial = createInitialState();
+    expect(importWorkspace("\uFEFF" + exportWorkspace(initial))).toEqual(initial);
+    expect(() => importWorkspace("\uFEFF{oops")).toThrow("JSON");
+  });
+
+  it("measures the import limit in UTF-8 bytes, including Japanese text", () => {
+    const initial = createInitialState();
+    const json = JSON.stringify({ ...initial, padding: "注".repeat(334_000) });
+    expect(json.length).toBeLessThan(1_000_000);
+    expect(() => importWorkspace(json)).toThrow("1MB");
+    const encoded = JSON.stringify(initial);
+    const remaining = 1_000_000 - new TextEncoder().encode(encoded).byteLength;
+    const exact = encoded + " ".repeat(remaining);
+    expect(importWorkspace(exact)).toEqual(initial);
+    expect(() => importWorkspace(exact + " ")).toThrow("1MB");
+  });
+
+  it("restores pre-existing local snapshots under the original string limit", () => {
+    const initial = createInitialState();
+    const saved = JSON.stringify({ ...initial, padding: "注".repeat(334_000) });
+    expect(restoreWorkspace(saved)).toEqual(initial);
+    expect(() => restoreWorkspace(" ".repeat(1_000_001))).toThrow();
+    expect(() => restoreWorkspace(JSON.stringify({ ...initial, version: 2 }))).toThrow("バージョン");
   });
 
   it("rejects unknown versions, malformed input and tampered approval", () => {
