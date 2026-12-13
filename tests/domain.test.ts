@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clauseApplies, createInitialState, domainReducer, exportWorkspace, getApprovalGate,
-  getCaseStatus, getDecisionStatus, getImpactedDecisionIds, getImpacts, importWorkspace,
+  getCaseStatus, getDecisionStatus, getImpactedDecisionIds, getImpacts, importWorkspace, restoreWorkspace,
   scenarioById, scenarios,
 } from "../src/domain";
 import type { CaseId, DomainAction, WorkspaceState } from "../src/domain";
@@ -148,6 +148,14 @@ describe("local persistence and portable JSON", () => {
     const exact = encoded + " ".repeat(remaining);
     expect(importWorkspace(exact)).toEqual(initial);
     expect(() => importWorkspace(exact + " ")).toThrow("1MB");
+  });
+
+  it("restores pre-existing local snapshots under the original string limit", () => {
+    const initial = createInitialState();
+    const saved = JSON.stringify({ ...initial, padding: "注".repeat(334_000) });
+    expect(restoreWorkspace(saved)).toEqual(initial);
+    expect(() => restoreWorkspace(" ".repeat(1_000_001))).toThrow();
+    expect(() => restoreWorkspace(JSON.stringify({ ...initial, version: 2 }))).toThrow("バージョン");
   });
 
   it("rejects unknown versions, malformed input and tampered approval", () => {

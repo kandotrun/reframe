@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   scenarios, createInitialState, domainReducer, getCaseStatus, getApprovalGate,
-  getImpacts, getReviewTasks, exportWorkspace, importWorkspace,
+  getImpacts, getReviewTasks, exportWorkspace, importWorkspace, restoreWorkspace, WORKSPACE_FILE_BYTES,
 } from "./domain";
 import type {
   CaseState, ClauseChange, DomainAction, Scenario, WorkspaceState,
@@ -78,7 +78,7 @@ function BrandMark({ large = false }: { large?: boolean }) {
 function initialWorkspace(): WorkspaceState {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) return importWorkspace(stored);
+    if (stored) return restoreWorkspace(stored);
   } catch { /* A corrupted or old local save must never prevent opening the demo. */ }
   return createInitialState();
 }
@@ -184,6 +184,10 @@ export default function App() {
   }
   async function importFile(file?: File) {
     if (!file) return;
+    if (file.size > WORKSPACE_FILE_BYTES) {
+      notify("ファイルは1MB以下のJSONにしてください。");
+      return;
+    }
     try {
       const restored = importWorkspace(await file.text());
       dispatch({ type: "restore", state: restored });

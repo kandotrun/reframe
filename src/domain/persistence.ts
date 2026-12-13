@@ -3,7 +3,8 @@ import { scenarioById, scenarios } from "./seed";
 import type { CaseState, DecisionSnapshot, TimelineEvent, WorkspaceState } from "./types";
 
 export const STORAGE_KEY = "reframe.workspace.v1";
-const LIMIT = 1_000_000;
+export const WORKSPACE_FILE_BYTES = 1_000_000;
+const LOCAL_SAVE_LENGTH = 1_000_000;
 const REVIEW_IDS = ["production", "procurement", "quality"] as const;
 const EVENT_TYPES = ["initial", "revision", "review", "candidate", "option", "approval"];
 
@@ -51,9 +52,20 @@ function sameOriginal(a: DecisionSnapshot, b: DecisionSnapshot): boolean {
  */
 export function importWorkspace(json: string): WorkspaceState {
   assert(
-    typeof json === "string" && json.length <= LIMIT && new TextEncoder().encode(json).byteLength <= LIMIT,
+    typeof json === "string" && json.length <= WORKSPACE_FILE_BYTES
+      && new TextEncoder().encode(json).byteLength <= WORKSPACE_FILE_BYTES,
     "ファイルは1MB以下のJSONにしてください。",
   );
+  return parseWorkspace(json);
+}
+
+// Previously saved browser snapshots used a UTF-16 code unit limit. Keep them readable.
+export function restoreWorkspace(json: string): WorkspaceState {
+  assert(typeof json === "string" && json.length <= LOCAL_SAVE_LENGTH, "保存データの長さが上限を超えています。");
+  return parseWorkspace(json);
+}
+
+function parseWorkspace(json: string): WorkspaceState {
   let parsed: unknown;
   try { parsed = JSON.parse(json.replace(/^\uFEFF/, "")); } catch { throw new Error("読み込めませんでした：JSONの形式が正しくありません。"); }
   assert(record(parsed), "ワークスペースの形式が正しくありません。");
