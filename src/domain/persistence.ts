@@ -50,9 +50,12 @@ function sameOriginal(a: DecisionSnapshot, b: DecisionSnapshot): boolean {
  * executed by an import. This is a portable local demo state, not signed evidence.
  */
 export function importWorkspace(json: string): WorkspaceState {
-  assert(typeof json === "string" && json.length <= LIMIT, "ファイルは1MB以下のJSONにしてください。");
+  assert(
+    typeof json === "string" && json.length <= LIMIT && new TextEncoder().encode(json).byteLength <= LIMIT,
+    "ファイルは1MB以下のJSONにしてください。",
+  );
   let parsed: unknown;
-  try { parsed = JSON.parse(json); } catch { throw new Error("読み込めませんでした：JSONの形式が正しくありません。"); }
+  try { parsed = JSON.parse(json.replace(/^\uFEFF/, "")); } catch { throw new Error("読み込めませんでした：JSONの形式が正しくありません。"); }
   assert(record(parsed), "ワークスペースの形式が正しくありません。");
   if (parsed.format !== undefined) {
     assert(parsed.format === "reframe-workspace" && parsed.schemaVersion === 1, "対応していない書き出し形式です。");

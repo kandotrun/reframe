@@ -132,6 +132,24 @@ describe("local persistence and portable JSON", () => {
     expect(importWorkspace(exportWorkspace(approved))).toEqual(approved);
   });
 
+  it("accepts a leading UTF-8 byte order mark in an exported workspace", () => {
+    const initial = createInitialState();
+    expect(importWorkspace("\uFEFF" + exportWorkspace(initial))).toEqual(initial);
+    expect(() => importWorkspace("\uFEFF{oops")).toThrow("JSON");
+  });
+
+  it("measures the import limit in UTF-8 bytes, including Japanese text", () => {
+    const initial = createInitialState();
+    const json = JSON.stringify({ ...initial, padding: "注".repeat(334_000) });
+    expect(json.length).toBeLessThan(1_000_000);
+    expect(() => importWorkspace(json)).toThrow("1MB");
+    const encoded = JSON.stringify(initial);
+    const remaining = 1_000_000 - new TextEncoder().encode(encoded).byteLength;
+    const exact = encoded + " ".repeat(remaining);
+    expect(importWorkspace(exact)).toEqual(initial);
+    expect(() => importWorkspace(exact + " ")).toThrow("1MB");
+  });
+
   it("rejects unknown versions, malformed input and tampered approval", () => {
     expect(() => importWorkspace("{oops")).toThrow("JSON");
     expect(() => importWorkspace(JSON.stringify({ ...createInitialState(), version: 2 }))).toThrow("バージョン");
