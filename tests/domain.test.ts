@@ -44,6 +44,13 @@ describe("versioned reference impact", () => {
     expect(getDecisionStatus(inspection, state.cases.inspection, "delivery")).toBe("needs-review");
   });
 
+  it("includes the effective date only for products named in the revision", () => {
+    const rule = { effectiveFrom: "2028-03-01", productCodes: ["P1", "P2"], explanation: "" };
+    expect(clauseApplies(rule, { productCode: "P2", productionDate: "2028-02-29" })).toBe(false);
+    expect(clauseApplies(rule, { productCode: "P2", productionDate: "2028-03-01" })).toBe(true);
+    expect(clauseApplies(rule, { productCode: "P20", productionDate: "2028-03-01" })).toBe(false);
+  });
+
   it("does not apply changed requirements to orders before the effective date", () => {
     for (const scenario of scenarios) {
       for (const clause of scenario.clauses) {
