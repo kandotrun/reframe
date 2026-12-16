@@ -94,6 +94,15 @@ describe("human confirmation and plan approval", () => {
     expect(state.cases.inspection.candidates["inspection-capacity"]).toBe("rejected");
   });
 
+  it("keeps completed reviews when the same response plan is selected twice", () => {
+    const ready = reviewedState();
+    const repeated = reduce(ready, {
+      type: "select-option", caseId: "inspection", optionId: inspection.options[0].id, at,
+    });
+    expect(repeated).toBe(ready);
+    expect(getApprovalGate(inspection, repeated.cases.inspection).canApprove).toBe(true);
+  });
+
   it("invalidates prior confirmations when the selected response plan changes", () => {
     const ready = reviewedState();
     const changed = reduce(ready, { type: "select-option", caseId: "inspection", optionId: "reschedule", at });
