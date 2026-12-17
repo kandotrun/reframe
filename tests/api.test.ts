@@ -10,6 +10,7 @@ import {
   type AppDependencies,
   type ExplainRequest,
   validateGeneration,
+  validatePayload,
 } from '../worker/app';
 import { BUDGET_SCHEMA, DAILY_DRAFT_LIMIT, reserveDailyDraft } from '../worker/budget-store';
 
@@ -222,9 +223,21 @@ describe('explanation API', () => {
 
   it('rejects invalid UTF-8 bytes and non-numeric Content-Length headers before touching gates', async () => {
     const services = deps();
-    const validUtf8 = new TextEncoder().encode(JSON.stringify({ ...input, query: 'utf8-check' }));
-    const badUtf8 = new Uint8Array(validUtf8);
-    badUtf8[badUtf8.indexOf('u'.charCodeAt(0))] = 0xff;
+    const sentinel = '__INVALID_UTF8_TARGET__';
+    const validJson = JSON.stringify({ ...input, query: `check-${sentinel}` });
+    const sentinelStart = validJson.indexOf(sentinel);
+    expect(sentinelStart).toBeGreaterThan(-1);
+    expect(validJson.indexOf(sentinel, sentinelStart + 1)).toBe(-1);
+    const badUtf8 = new TextEncoder().encode(validJson);
+    const targetOffset = new TextEncoder().encode(validJson.slice(0, sentinelStart)).byteLength;
+    badUtf8[targetOffset] = 0xff;
+
+    const lenientParsed = JSON.parse(new TextDecoder('utf-8', { fatal: false }).decode(badUtf8));
+    expect(validatePayload(lenientParsed)).toEqual({
+      ...input,
+      query: `check-\ufffd${sentinel.slice(1)}`,
+    });
+
     const utf8Req = new Request(`${ORIGIN}/api/explain`, {
       method: 'POST',
       headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
