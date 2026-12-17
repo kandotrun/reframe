@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import {
   buildPrompt,
+  extractiveResponse,
   GENERATION_MODEL,
   GENERATION_TIMEOUT_MS,
   handleRequest,
@@ -217,6 +218,75 @@ describe('explanation API', () => {
     expect(response.status).toBe(405);
     expect(response.headers.get('Allow')).toBe('POST');
     expect((await handleRequest(new Request(`${ORIGIN}/api/health`, { method: 'POST' }), deps())).status).toBe(405);
+  });
+
+  it('rejects invalid UTF-8 bytes and non-numeric Content-Length headers before touching gates', async () => {
+    const services = deps();
+    const validUtf8 = new TextEncoder().encode(JSON.stringify({ ...input, query: 'utf8-check' }));
+    const badUtf8 = new Uint8Array(validUtf8);
+    badUtf8[badUtf8.indexOf('u'.charCodeAt(0))] = 0xff;
+    const utf8Req = new Request(`${ORIGIN}/api/explain`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: badUtf8,
+    });
+    const utf8Res = await handleRequest(utf8Req, services);
+    expect(utf8Res.status).toBe(400);
+    expect(await utf8Res.json()).toMatchObject({ error: { code: 'invalid_json' } });
+
+    for (const badLength of ['-1', '12abc', '1.5']) {
+      const lengthRes = await handleRequest(request(input, { 'Content-Length': badLength }), services);
+      expect(lengthRes.status).toBe(413);
+      expect(await lengthRes.json()).toMatchObject({ error: { code: 'body_too_large' } });
+    }
+    expect(services.rateLimit).not.toHaveBeenCalled();
+    expect(services.reserveBudget).not.toHaveBeenCalled();
+    expect(services.generate).not.toHaveBeenCalled();
+  });
+
+  it('aborts hanging request body reads with 408 body_timeout', async () => {
+    vi.useFakeTimers();
+    let cancelled = false;
+    const hangingBody = new ReadableStream<Uint8Array>({
+      pull() {
+        return new Promise(() => {});
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const req = new Request(`${ORIGIN}/api/explain`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: hangingBody,
+      // @ts-expect-error duplex is required by Node fetch Request for ReadableStream bodies
+      duplex: 'half',
+    });
+    const services = deps();
+    const pending = handleRequest(req, services);
+    await vi.advanceTimersByTimeAsync(5_001);
+    const res = await pending;
+    expect(res.status).toBe(408);
+    expect(await res.json()).toMatchObject({ error: { code: 'body_timeout' } });
+    expect(cancelled).toBe(true);
+    expect(services.generate).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates valid citations, rejects mixed/oversize/http drafts, and truncates long extractive excerpts', () => {
+    const valid = validateGeneration({ response: '変更点です。[spec-r2]\n再確認してください。[spec-r2]' }, input);
+    expect(valid).toMatchObject({ mode: 'generated', citations: ['spec-r2'] });
+
+    expect(validateGeneration({ response: '根拠 [spec-r2] と未定義 [unknown]' }, input)).toBeNull();
+    expect(validateGeneration({ response: 'http://example.org [spec-r2]' }, input)).toBeNull();
+    expect(validateGeneration({ response: `${'あ'.repeat(6_001)}[spec-r2]` }, input)).toBeNull();
+
+    const longText = '検'.repeat(300);
+    const fallback = extractiveResponse(
+      { ...input, evidence: [{ id: 'spec-r2', text: longText }] },
+      'generation_unavailable',
+    );
+    expect(fallback.text).toContain(`[spec-r2] ${'検'.repeat(280)}…`);
+    expect(fallback.text).not.toContain('検'.repeat(281));
   });
 });
 
