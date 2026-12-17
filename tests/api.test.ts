@@ -222,12 +222,15 @@ describe('explanation API', () => {
 
   it('rejects invalid UTF-8 bytes and non-numeric Content-Length headers before touching gates', async () => {
     const services = deps();
-    const badUtf8 = new Request(`${ORIGIN}/api/explain`, {
+    const validUtf8 = new TextEncoder().encode(JSON.stringify({ ...input, query: 'utf8-check' }));
+    const badUtf8 = new Uint8Array(validUtf8);
+    badUtf8[badUtf8.indexOf('u'.charCodeAt(0))] = 0xff;
+    const utf8Req = new Request(`${ORIGIN}/api/explain`, {
       method: 'POST',
       headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
-      body: new Uint8Array([0x7b, 0xff, 0x7d]),
+      body: badUtf8,
     });
-    const utf8Res = await handleRequest(badUtf8, services);
+    const utf8Res = await handleRequest(utf8Req, services);
     expect(utf8Res.status).toBe(400);
     expect(await utf8Res.json()).toMatchObject({ error: { code: 'invalid_json' } });
 
