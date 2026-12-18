@@ -185,6 +185,16 @@ describe("local persistence and portable JSON", () => {
     expect(() => importWorkspace(exportWorkspace(changedOriginal))).toThrow("元の判断履歴");
   });
 
+  it("round trips a reset without reviving a previous approval or losing another revision", () => {
+    const approved = reduce(reviewedState(), { type: "approve", caseId: "inspection", at });
+    const changed = reduce(approved, { type: "apply-revision", caseId: "material", at });
+    const reset = reduce(changed, { type: "reset", caseId: "inspection" });
+    const restored = importWorkspace(exportWorkspace(reset));
+    expect(restored.cases.inspection).toEqual(createInitialState().cases.inspection);
+    expect(restored.cases.material).toEqual(changed.cases.material);
+    expect(reduce(restored, { type: "approve", caseId: "inspection", at })).toBe(restored);
+  });
+
   it("resets one case without discarding work on another", () => {
     let state = reviewedState();
     state = reduce(state, { type: "apply-revision", caseId: "material", at });
