@@ -112,6 +112,19 @@ describe("human confirmation and plan approval", () => {
     expect(changed.cases.inspection.history.at(-1)?.detail).toContain("確認をやり直");
   });
 
+  it("ignores late edits and repeated approvals once a response is confirmed", () => {
+    const confirmed = reduce(reviewedState(), { type: "approve", caseId: "inspection", at });
+    expect(confirmed.cases.inspection.approved).toBe(true);
+    const before = structuredClone(confirmed);
+    const changed = reduce(confirmed, {
+      type: "select-option", caseId: "inspection", optionId: "reschedule", at,
+    });
+    const repeated = reduce(changed, { type: "approve", caseId: "inspection", at });
+    expect(changed).toBe(confirmed);
+    expect(repeated).toBe(confirmed);
+    expect(repeated).toEqual(before);
+  });
+
   it("requires fresh checks if a response plan is first chosen after acknowledgements", () => {
     let state = reduce(createInitialState(), { type: "apply-revision", caseId: "inspection", at });
     state = reduce(state, { type: "acknowledge-review", caseId: "inspection", reviewId: "production", at });
