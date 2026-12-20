@@ -6,6 +6,8 @@ export const STORAGE_KEY = "reframe.workspace.v1";
 export const WORKSPACE_FILE_BYTES = 1_000_000;
 const LOCAL_SAVE_LENGTH = 1_000_000;
 const REVIEW_IDS = ["production", "procurement", "quality"] as const;
+const REVIEW_STATUSES = ["pending", "acknowledged"] as const;
+const CANDIDATE_DISPOSITIONS = ["suggested", "accepted", "rejected"] as const;
 const EVENT_TYPES = ["initial", "revision", "review", "candidate", "option", "approval"];
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -22,6 +24,14 @@ function text(value: unknown, max = 4000): value is string {
 
 function date(value: unknown): value is string {
   return text(value, 40) && Number.isFinite(Date.parse(value));
+}
+
+function isReviewStatus(value: unknown): value is CaseState["reviews"][typeof REVIEW_IDS[number]] {
+  return typeof value === "string" && (REVIEW_STATUSES as readonly string[]).includes(value);
+}
+
+function isCandidateDisposition(value: unknown): value is CaseState["candidates"][string] {
+  return typeof value === "string" && (CANDIDATE_DISPOSITIONS as readonly string[]).includes(value);
 }
 
 function snapshot(value: unknown): value is DecisionSnapshot {
@@ -78,14 +88,28 @@ function parseWorkspace(json: string): WorkspaceState {
   assert(record(parsed.cases), "案件データがありません。");
   const validated = {} as WorkspaceState["cases"];
   for (const scenario of scenarios) {
-    const value = parsed.cases[scenario.id];
+    const value = Object.hasOwn(parsed.cases, scenario.id) ? parsed.cases[scenario.id] : undefined;
     assert(record(value), `${scenario.order.id}のデータがありません。`);
     assert(typeof value.revisionApplied === "boolean" && typeof value.approved === "boolean", "改訂・確定状態が正しくありません。");
-    assert(record(value.reviews) && REVIEW_IDS.every((id) => ["pending", "acknowledged"].includes(String((value.reviews as Record<string, unknown>)[id]))), "確認状態が正しくありません。");
-    assert(record(value.reviewNotes) && REVIEW_IDS.every((id) => text((value.reviewNotes as Record<string, unknown>)[id], 2000)), "確認メモが正しくありません。");
+    assert(
+      record(value.reviews)
+        && REVIEW_IDS.every((id) => Object.hasOwn(value.reviews as Record<string, unknown>, id)
+          && isReviewStatus((value.reviews as Record<string, unknown>)[id])),
+      "確認状態が正しくありません。",
+    );
+    assert(
+      record(value.reviewNotes)
+        && REVIEW_IDS.every((id) => Object.hasOwn(value.reviewNotes as Record<string, unknown>, id)
+          && text((value.reviewNotes as Record<string, unknown>)[id], 2000)),
+      "確認メモが正しくありません。",
+    );
     assert(record(value.candidates), "関連候補の状態がありません。");
+    const rawCandidates = value.candidates as Record<string, unknown>;
     for (const candidate of scenario.candidates) {
-      assert(["suggested", "accepted", "rejected"].includes(String(value.candidates[candidate.id])), "関連候補の状態が正しくありません。");
+      assert(
+        Object.hasOwn(rawCandidates, candidate.id) && isCandidateDisposition(rawCandidates[candidate.id]),
+        "関連候補の状態が正しくありません。",
+      );
     }
     assert(value.selectedOptionId === null || scenario.options.some((option) => option.id === value.selectedOptionId && option.feasible), "適用できない対応案が含まれています。");
     assert(Array.isArray(value.snapshots) && value.snapshots.length <= 20 && value.snapshots.every(snapshot), "判断履歴が正しくありません。");

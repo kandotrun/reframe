@@ -198,6 +198,17 @@ describe("local persistence and portable JSON", () => {
     expect(() => importWorkspace(exportWorkspace(changedOriginal))).toThrow("元の判断履歴");
   });
 
+  it("rejects non-string review statuses and candidate dispositions that stringify to valid labels", () => {
+    const revised = reduce(createInitialState(), { type: "apply-revision", caseId: "inspection", at });
+    const badReview = JSON.parse(exportWorkspace(revised));
+    badReview.workspace.cases.inspection.reviews.production = ["acknowledged"];
+    expect(() => importWorkspace(JSON.stringify(badReview))).toThrow("確認状態");
+
+    const badCandidate = JSON.parse(exportWorkspace(revised));
+    badCandidate.workspace.cases.inspection.candidates["inspection-capacity"] = ["accepted"];
+    expect(() => importWorkspace(JSON.stringify(badCandidate))).toThrow("関連候補");
+  });
+
   it("round trips a reset without reviving a previous approval or losing another revision", () => {
     const approved = reduce(reviewedState(), { type: "approve", caseId: "inspection", at });
     const changed = reduce(approved, { type: "apply-revision", caseId: "material", at });
