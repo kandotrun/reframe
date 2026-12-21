@@ -309,11 +309,26 @@ describe('explanation API', () => {
     expect(validateGeneration({ response: '参照 [spec-r2](mailto:attacker@example.com)' }, input)).toBeNull();
     expect(validateGeneration({ response: '参照 [spec-r2](//evil.example/phish)' }, input)).toBeNull();
     expect(validateGeneration({ response: '参照 [spec-r2](/internal)' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](ftp://files.example/a)' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](file:///etc/passwd)' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](vbscript:msgbox(1))' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](./relative)' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](../parent)' }, input)).toBeNull();
     // Plain-text parenthetical notes after valid citations remain accepted.
     expect(validateGeneration({ response: '検査記録を追加します。[spec-r2](補足)' }, input)).toMatchObject({
       mode: 'generated',
       citations: ['spec-r2'],
     });
+    // Allowed SOURCE_IDs containing colons such as data:record must not be misclassified as links.
+    const colonInput: ExplainRequest = {
+      ...input,
+      evidence: [{ id: 'data:record', text: '検査記録データ' }],
+    };
+    expect(validateGeneration({ response: '検査記録を追加します。[data:record]' }, colonInput)).toMatchObject({
+      mode: 'generated',
+      citations: ['data:record'],
+    });
+    expect(validateGeneration({ response: '参照 [data:record](javascript:alert(1))' }, colonInput)).toBeNull();
   });
 
   it('falls back to a finite Retry-After header when daily budget resetAt is unparseable', async () => {
