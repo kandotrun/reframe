@@ -301,6 +301,29 @@ describe('explanation API', () => {
     expect(fallback.text).toContain(`[spec-r2] ${'検'.repeat(280)}…`);
     expect(fallback.text).not.toContain('検'.repeat(281));
   });
+
+  it('rejects over-80-char fabricated citations, empty brackets, and non-HTTP link schemes', () => {
+    expect(validateGeneration({ response: `変更点 [spec-r2] と未提供 [${'x'.repeat(85)}]` }, input)).toBeNull();
+    expect(validateGeneration({ response: '変更点 [spec-r2] []' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](javascript:alert(1))' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](mailto:attacker@example.com)' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](//evil.example/phish)' }, input)).toBeNull();
+    expect(validateGeneration({ response: '参照 [spec-r2](/internal)' }, input)).toBeNull();
+    // Plain-text parenthetical notes after valid citations remain accepted.
+    expect(validateGeneration({ response: '検査記録を追加します。[spec-r2](補足)' }, input)).toMatchObject({
+      mode: 'generated',
+      citations: ['spec-r2'],
+    });
+  });
+
+  it('falls back to a finite Retry-After header when daily budget resetAt is unparseable', async () => {
+    const services = deps({
+      reserveBudget: async () => ({ allowed: false, remaining: 0, resetAt: 'not-a-date' }),
+    });
+    const response = await handleRequest(request(), services);
+    expect(await response.json()).toMatchObject({ mode: 'extractive', error: 'daily_budget_exhausted' });
+    expect(response.headers.get('Retry-After')).toBe('60');
+  });
 });
 
 describe('global daily attempt reservation', () => {
