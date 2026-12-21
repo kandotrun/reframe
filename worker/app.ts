@@ -231,15 +231,23 @@ export function extractiveResponse(input: ExplainRequest, error: string): Explai
   };
 }
 
+const DISALLOWED_PROSE_LINK = /(?:https?:\/\/|(?:^|[\s(])\/\/[^\s)]+|\b(?:javascript|data|mailto):)/i;
+const DISALLOWED_MARKDOWN_LINK = /\]\(\s*(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#|\.\.?\/)/i;
+
 export function validateGeneration(value: unknown, input: ExplainRequest): ExplainResponse | null {
   if (!isRecord(value) || typeof value.response !== 'string') return null;
   const text = value.response.trim();
-  if (!text || text.length > 6_000 || /<\/?[a-z][^>]*>/i.test(text) || /https?:\/\//i.test(text)) {
+  if (!text || text.length > 6_000 || /<\/?[a-z][^>]*>/i.test(text) || DISALLOWED_MARKDOWN_LINK.test(text)) {
     return null;
   }
   const allowed = new Set(input.evidence.map((source) => source.id));
-  const citations = [...text.matchAll(/\[([^\]\r\n]{1,80})\]/g)].map((match) => match[1]);
+  const citations = [...text.matchAll(/\[([^\]]*)\]/g)].map((match) => match[1]);
   if (citations.length === 0 || citations.some((id) => !allowed.has(id))) return null;
+  // Check prose outside validated citation tokens so allowed IDs such as [data:record] are not rejected as links.
+  const proseWithoutCitations = text.replace(/\[[^\]]*\]/g, ' ');
+  if (DISALLOWED_PROSE_LINK.test(proseWithoutCitations)) {
+    return null;
+  }
   return {
     mode: 'generated',
     model: GENERATION_MODEL,
@@ -276,8 +284,12 @@ async function explain(request: Request, dependencies: AppDependencies): Promise
       const budget = await dependencies.reserveBudget();
       signal.throwIfAborted();
       if (!budget.allowed) {
+        const resetMs = Date.parse(budget.resetAt);
+        const retryAfter = Number.isFinite(resetMs)
+          ? Math.max(1, Math.ceil((resetMs - Date.now()) / 1_000))
+          : 60;
         return json(extractiveResponse(input, 'daily_budget_exhausted'), 200, {
-          'Retry-After': String(Math.max(1, Math.ceil((Date.parse(budget.resetAt) - Date.now()) / 1_000))),
+          'Retry-After': String(retryAfter),
         });
       }
       const result = await dependencies.generate(buildPrompt(input), signal);
