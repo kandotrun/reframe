@@ -247,6 +247,83 @@ test("generative API failure is explicit and leaves real local retrieval usable"
   await search(page, "lexical");
 });
 
+test("explain retry clears stale error, rejects malformed JSON, and drops late responses from superseded searches", async ({ page }) => {
+  let attempt = 0;
+  let releaseStaleExplain: (() => void) | undefined;
+  const staleExplainPaused = new Promise<void>((resolve) => {
+    releaseStaleExplain = resolve;
+  });
+
+  await page.route("**/api/explain", async (route) => {
+    attempt += 1;
+    if (attempt === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Service unavailable" }),
+      });
+      return;
+    }
+    if (attempt === 2) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ unexpected: true }),
+      });
+      return;
+    }
+    if (attempt === 3) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          mode: "generated",
+          text: "最新の根拠を整理しました。[spec-r2]",
+          citations: ["spec-r2"],
+        }),
+      });
+      return;
+    }
+    await staleExplainPaused;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        mode: "generated",
+        text: "古い検索に対する遅延レスポンス [stale]",
+        citations: ["stale"],
+      }),
+    });
+  });
+
+  await openWorkspace(page);
+  await openSearch(page);
+  await search(page, "lexical");
+
+  const explainButton = page.getByRole("button", { name: "上位の根拠を整理する", exact: true });
+  await explainButton.click();
+  await expect(page.getByRole("alert")).toContainText("根拠の整理を取得できませんでした");
+
+  await explainButton.click();
+  await expect(page.getByRole("alert")).toContainText("根拠の整理を取得できませんでした");
+  await expect(page.locator(".explanation-result")).toHaveCount(0);
+
+  await explainButton.click();
+  await expect(page.locator(".explanation-result")).toContainText("最新の根拠を整理しました。");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  const staleRequest = page.waitForRequest("**/api/explain");
+  await explainButton.click();
+  await staleRequest;
+  await page.getByLabel("確かめたいこと").fill("校正記録と測定器");
+  await search(page, "embedding");
+  releaseStaleExplain?.();
+  await expect(page.locator(".search-result-heading")).toContainText("未学習の埋め込み");
+  await page.waitForTimeout(100);
+  await expect(page.locator(".explanation-result")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("390px mobile keeps the page bounded while all primary panels remain usable @mobile", async ({ page }, testInfo) => {
   await openWorkspace(page);
   async function noPageOverflow() {

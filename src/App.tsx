@@ -431,6 +431,21 @@ function EvidencePanel({ scenario, state, selection, dispatch, onSelect, onNavig
   </aside>;
 }
 
+function parseExplanationResponse(value: unknown): { text: string; mode: "generated" | "extractive"; citations: string[] } | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const candidate = value as Record<string, unknown>;
+  if (
+    typeof candidate.text !== "string" ||
+    candidate.text.trim().length === 0 ||
+    (candidate.mode !== "generated" && candidate.mode !== "extractive") ||
+    !Array.isArray(candidate.citations) ||
+    !candidate.citations.every((item): item is string => typeof item === "string")
+  ) {
+    return null;
+  }
+  return { text: candidate.text, mode: candidate.mode, citations: candidate.citations };
+}
+
 function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scenario; state: CaseState; dispatch: Dispatch; notify: (message: string) => void }) {
   const [query, setQuery] = useState(scenario.revision.query);
   const [method, setMethod] = useState<Method>("lexical");
@@ -443,9 +458,20 @@ function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scena
   const [explaining, setExplaining] = useState(false);
   const [searchedMethod, setSearchedMethod] = useState<Method | null>(null);
   const runId = useRef(0);
+  const explainRunId = useRef(0);
+  const explainAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    explainRunId.current += 1;
+    explainAbort.current?.abort();
+    explainAbort.current = null;
+  }, []);
   async function search(nextMethod = method) {
     if (!query.trim()) { setError("探したい内容を入力してください。"); return; }
     const id = ++runId.current;
+    explainRunId.current += 1;
+    explainAbort.current?.abort();
+    explainAbort.current = null;
+    setExplaining(false);
     setLoading(true);
     setError("");
     setExplanation(null);
@@ -463,18 +489,36 @@ function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scena
     } finally { if (id === runId.current) setLoading(false); }
   }
   async function explain() {
+    const id = ++explainRunId.current;
+    explainAbort.current?.abort();
+    const controller = new AbortController();
+    explainAbort.current = controller;
     setExplaining(true);
+    setError("");
+    setExplanation(null);
     try {
       const evidence = ranked.slice(0, 3).flatMap((result) => {
         const candidate = scenario.candidates.find((item) => item.id === result.id);
         return candidate ? [{ id: candidate.id, text: candidate.text }] : [];
       });
-      const response = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, evidence, caseTitle: scenario.title }) });
+      const response = await fetch("/api/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, evidence, caseTitle: scenario.title }),
+        signal: controller.signal,
+      });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json() as { text: string; mode: string; citations: string[] };
+      const data = parseExplanationResponse(await response.json());
+      if (!data) throw new Error("Invalid explanation payload");
+      if (id !== explainRunId.current) return;
       setExplanation(data);
-    } catch { setError("根拠の整理を取得できませんでした。検索結果の本文はそのまま確認できます。"); }
-    finally { setExplaining(false); }
+    } catch {
+      if (id !== explainRunId.current || controller.signal.aborted) return;
+      setError("根拠の整理を取得できませんでした。検索結果の本文はそのまま確認できます。");
+    } finally {
+      if (explainAbort.current === controller) explainAbort.current = null;
+      if (id === explainRunId.current) setExplaining(false);
+    }
   }
   return <div className="evidence-search">
     <div className="detail-heading"><span className="detail-kind">根拠を探す</span><h3>関連する情報</h3><p>改訂内容に近い過去案件や手順を、読む順に並べます。</p></div>
