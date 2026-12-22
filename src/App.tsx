@@ -451,29 +451,35 @@ function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scena
   const [method, setMethod] = useState<Method>("lexical");
   const [ranked, setRanked] = useState<{ id: string; score: number }[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [searchError, setSearchError] = useState("");
+  const [explainError, setExplainError] = useState("");
   const [latency, setLatency] = useState<number | null>(null);
   const [backend, setBackend] = useState<string | null>(null);
   const [explanation, setExplanation] = useState<{ text: string; mode: string; citations: string[] } | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [searchedMethod, setSearchedMethod] = useState<Method | null>(null);
   const runId = useRef(0);
+  const searchingRef = useRef(false);
   const explainRunId = useRef(0);
   const explainAbort = useRef<AbortController | null>(null);
   useEffect(() => () => {
+    runId.current += 1;
+    searchingRef.current = false;
     explainRunId.current += 1;
     explainAbort.current?.abort();
     explainAbort.current = null;
   }, []);
   async function search(nextMethod = method) {
-    if (!query.trim()) { setError("探したい内容を入力してください。"); return; }
+    if (!query.trim()) { setSearchError("探したい内容を入力してください。"); return; }
     const id = ++runId.current;
+    searchingRef.current = true;
     explainRunId.current += 1;
     explainAbort.current?.abort();
     explainAbort.current = null;
     setExplaining(false);
     setLoading(true);
-    setError("");
+    setSearchError("");
+    setExplainError("");
     setExplanation(null);
     try {
       if (nextMethod === "trained") await initializeModel();
@@ -485,16 +491,22 @@ function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scena
       setSearchedMethod(nextMethod);
     } catch (cause) {
       if (id !== runId.current) return;
-      setError(`検索を実行できませんでした。${cause instanceof Error ? cause.message : "もう一度お試しください。"}`);
-    } finally { if (id === runId.current) setLoading(false); }
+      setSearchError(`検索を実行できませんでした。${cause instanceof Error ? cause.message : "もう一度お試しください。"}`);
+    } finally {
+      if (id === runId.current) {
+        searchingRef.current = false;
+        setLoading(false);
+      }
+    }
   }
   async function explain() {
+    if (loading || searchingRef.current || ranked.length === 0) return;
     const id = ++explainRunId.current;
     explainAbort.current?.abort();
     const controller = new AbortController();
     explainAbort.current = controller;
     setExplaining(true);
-    setError("");
+    setExplainError("");
     setExplanation(null);
     try {
       const evidence = ranked.slice(0, 3).flatMap((result) => {
@@ -514,7 +526,7 @@ function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scena
       setExplanation(data);
     } catch {
       if (id !== explainRunId.current || controller.signal.aborted) return;
-      setError("根拠の整理を取得できませんでした。検索結果の本文はそのまま確認できます。");
+      setExplainError("根拠の整理を取得できませんでした。検索結果の本文はそのまま確認できます。");
     } finally {
       if (explainAbort.current === controller) explainAbort.current = null;
       if (id === explainRunId.current) setExplaining(false);
@@ -531,7 +543,7 @@ function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scena
     <button className="button primary wide" onClick={() => { void search(); }} disabled={loading}><Icon name={loading ? "history" : "search"} size={15} />{loading ? "関連情報を検索中…" : "関連情報を検索"}</button>
     {method === "embedding" && <p className="detail-help">比較用の未学習モデルです。事前学習済みの意味検索ではありません。</p>}
     {method === "trained" && <p className="detail-help">今回の保持テストではBM25が上回りました。学習済みモデルは比較実験として試せます。</p>}
-    {error && <p className="inline-error" role="alert"><Icon name="warning" size={14} />{error}</p>}
+    {searchError && <p className="inline-error" role="alert"><Icon name="warning" size={14} />{searchError}</p>}
     {ranked.length > 0 && <>
       <div className="search-result-heading"><strong>{ranked.length} 件の候補</strong><span>{searchedMethod && methodNames[searchedMethod]}{latency !== null ? ` / ${latency.toFixed(1)} ms` : ""}{backend ? ` / ${backend === "wasm" ? "WASM" : "JavaScript"}` : ""}</span></div>
       <p className="candidate-caution">関連度は方法ごとの相対スコアです。正解の確率ではありません。本文と適用条件を確認してください。</p>
@@ -542,7 +554,7 @@ function EvidenceSearch({ scenario, state, dispatch, notify }: { scenario: Scena
         const document = scenario.documents.find((item) => candidate.sourceRef === `DOC:${item.id}`);
         return <article className={`candidate-item ${disposition}`} data-score={result.score} key={candidate.id}><div className="candidate-title"><span className="rank-number">{index + 1}</span><h4>{candidate.title}</h4></div><span className="candidate-ref">{candidate.sourceRef}{document ? ` / ${document.version}` : ""}<span className="candidate-score">関連度 {result.score.toFixed(3)}</span></span><p>{candidate.text}</p><details><summary>確認時の注意</summary><p>{candidate.note}</p></details><div className="candidate-actions">{disposition === "suggested" ? <><button disabled={!state.revisionApplied || state.approved} onClick={() => { dispatch({ type: "accept-candidate", caseId: scenario.id, candidateId: candidate.id }); notify("候補を確認対象に追加しました。判断の自動承認は行いません。"); }}><Icon name="plus" size={13} />確認対象に加える</button><button disabled={!state.revisionApplied || state.approved} onClick={() => { dispatch({ type: "reject-candidate", caseId: scenario.id, candidateId: candidate.id }); }}>対象外にする</button></> : <span><Icon name={disposition === "accepted" ? "check" : "close"} size={13} />{disposition === "accepted" ? "確認対象に追加済み" : "対象外として記録"}</span>}</div></article>;
       })}</div>
-      <div className="explain-section"><button className="button secondary wide" disabled={explaining} onClick={() => { void explain(); }}><Icon name="spark" size={15} />{explaining ? "根拠を整理中…" : "上位の根拠を整理する"}</button>{explanation && <div className="explanation-result"><span>{explanation.mode === "generated" ? "AIによる整理" : "本文からの抜粋"}</span><p>{explanation.text}</p><small>参照: {explanation.citations.join("、") || "検索結果"}</small>{explanation.mode !== "generated" && <small>生成AIを利用できないため、引用元の本文を表示しています。</small>}</div>}</div>
+      <div className="explain-section"><button className="button secondary wide" disabled={explaining || loading} onClick={() => { void explain(); }}><Icon name="spark" size={15} />{explaining ? "根拠を整理中…" : "上位の根拠を整理する"}</button>{explainError && <p className="inline-error" role="alert"><Icon name="warning" size={14} />{explainError}</p>}{explanation && <div className="explanation-result"><span>{explanation.mode === "generated" ? "AIによる整理" : "本文からの抜粋"}</span><p>{explanation.text}</p><small>参照: {explanation.citations.join("、") || "検索結果"}</small>{explanation.mode !== "generated" && <small>生成AIを利用できないため、引用元の本文を表示しています。</small>}</div>}</div>
     </>}
     {!ranked.length && !loading && <div className="search-empty"><span className="search-empty-symbol"><Icon name="link" size={24} /></span><strong>過去の知見を、今回の判断へ。</strong><p>同じ資料を、異なる検索方法で比較できます。順位の違いも確かめてみてください。</p></div>}
   </div>;

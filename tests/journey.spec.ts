@@ -324,6 +324,66 @@ test("explain retry clears stale error, rejects malformed JSON, and drops late r
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("explain stays disabled while a search is loading and preserves search errors across explain retries", async ({ page }) => {
+  let releaseModelFetch: (() => void) | undefined;
+  const modelFetchPaused = new Promise<void>((resolve) => {
+    releaseModelFetch = resolve;
+  });
+  let explainAttempt = 0;
+
+  await page.route("**/models/relevance.onnx", async (route) => {
+    await modelFetchPaused;
+    await route.fulfill({ status: 500, body: "model load error" });
+  });
+  await page.route("**/api/explain", async (route) => {
+    explainAttempt += 1;
+    if (explainAttempt === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Service unavailable" }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        mode: "generated",
+        text: "既存候補の整理に成功しました。[spec-r2]",
+        citations: ["spec-r2"],
+      }),
+    });
+  });
+
+  await openWorkspace(page);
+  await openSearch(page);
+  await search(page, "lexical");
+
+  const explainButton = page.getByRole("button", { name: "上位の根拠を整理する", exact: true });
+  await expect(explainButton).toBeEnabled();
+
+  await page.getByLabel("並べ替えの方法").selectOption("trained");
+  const modelRequested = page.waitForRequest("**/models/relevance.onnx");
+  await page.getByRole("button", { name: "関連情報を検索", exact: true }).click();
+  await modelRequested;
+  await expect(explainButton).toBeDisabled();
+
+  releaseModelFetch?.();
+  await expect(page.getByRole("alert").first()).toContainText("検索を実行できませんでした");
+  await expect(explainButton).toBeEnabled();
+
+  await explainButton.click();
+  await expect(page.getByRole("alert")).toHaveCount(2);
+  await expect(page.getByRole("alert").nth(0)).toContainText("検索を実行できませんでした");
+  await expect(page.getByRole("alert").nth(1)).toContainText("根拠の整理を取得できませんでした");
+
+  await explainButton.click();
+  await expect(page.locator(".explanation-result")).toContainText("既存候補の整理に成功しました。");
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(page.getByRole("alert").first()).toContainText("検索を実行できませんでした");
+});
+
 test("390px mobile keeps the page bounded while all primary panels remain usable @mobile", async ({ page }, testInfo) => {
   await openWorkspace(page);
   async function noPageOverflow() {
